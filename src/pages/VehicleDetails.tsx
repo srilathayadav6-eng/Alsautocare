@@ -2,16 +2,15 @@ import { useEffect, useState } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import type { Vehicle, Service } from '../types/database';
-import { ArrowLeft, History, Wrench, Calendar, Droplets, Phone, Plus, Upload, Image, X } from 'lucide-react';
+import { ArrowLeft, History, Wrench, Calendar, Droplets, Phone, Plus, Upload, Image, X, Edit2, Trash2, Download, Check } from 'lucide-react';
+import { generateServiceHistoryPDF } from '../lib/pdf';
 import { format } from 'date-fns';
 
-const SERVICE_TYPES = [
-  { value: 'oil', label: '🛢️ Periodic Maintenance', color: 'bg-blue-100 text-blue-800' },
-  { value: 'mechanical', label: '🔧 Mechanical', color: 'bg-orange-100 text-orange-800' },
-  { value: 'ac', label: '❄️ AC Service', color: 'bg-cyan-100 text-cyan-800' },
-  { value: 'electrical', label: '⚡ Electrical', color: 'bg-yellow-100 text-yellow-800' },
-  { value: 'general', label: '🔩 General', color: 'bg-gray-100 text-gray-800' },
-  { value: 'inspection', label: '🔍 Inspection', color: 'bg-purple-100 text-purple-800' },
+const ALL_SERVICE_ITEMS = [
+  "Periodic Maintenance", "Mechanical", "AC Service", "Electrical", "General", "Inspection",
+  "Service tyre", "Clutch Work", "Suspension", "Full Paint Job", 
+  "Paint Job", "Denting", "Alignment", "Tyre Change", 
+  "Steering Work", "Brake Work"
 ];
 
 export default function VehicleDetails() {
@@ -28,14 +27,17 @@ export default function VehicleDetails() {
   const [billFile, setBillFile] = useState<File | null>(null);
   const [billPreview, setBillPreview] = useState<string | null>(null);
   const [uploadingBill, setUploadingBill] = useState(false);
+  const [editingServiceId, setEditingServiceId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [serviceAction, setServiceAction] = useState<string | null>(null);
   const [serviceForm, setServiceForm] = useState({
-    service_type: 'oil',
     service_date: new Date().toISOString().split('T')[0],
     present_km: '',
     next_service_km: '',
     daily_km: '',
     notes: '',
-    bill_url: ''
+    bill_url: '',
+    tags: [] as string[]
   });
 
   useEffect(() => {
@@ -97,51 +99,132 @@ export default function VehicleDetails() {
     e.preventDefault();
     setSubmittingService(true);
 
-    // Upload bill image first if selected
     let billUrl = serviceForm.bill_url || null;
     if (billFile) {
       const uploadedUrl = await uploadBill();
       if (uploadedUrl) billUrl = uploadedUrl;
     }
 
+    const isOil = serviceForm.tags.includes('Periodic Maintenance');
+
     const payload: any = {
       vehicle_id: id,
-      service_type: serviceForm.service_type,
+      service_type: isOil ? 'oil' : 'general',
       service_date: serviceForm.service_date,
       notes: serviceForm.notes || null,
-      bill_url: billUrl
+      bill_url: billUrl,
+      tags: serviceForm.tags
     };
 
-    if (serviceForm.service_type === 'oil') {
+    if (isOil) {
       payload.present_km = Number(serviceForm.present_km);
       payload.next_service_km = Number(serviceForm.next_service_km);
       payload.daily_km = Number(serviceForm.daily_km);
+    } else {
+      payload.present_km = null;
+      payload.next_service_km = null;
+      payload.daily_km = null;
     }
 
-    const { error } = await supabase.from('services').insert([payload]);
+    let error;
+    if (editingServiceId) {
+      const result = await supabase.from('services').update(payload).eq('id', editingServiceId);
+      error = result.error;
+    } else {
+      const result = await supabase.from('services').insert([payload]);
+      error = result.error;
+    }
+    
     setSubmittingService(false);
 
     if (error) {
       alert(`Error saving service: ${error.message}`);
     } else {
-      setServiceForm({
-        service_type: 'oil',
-        service_date: new Date().toISOString().split('T')[0],
-        present_km: '', next_service_km: '', daily_km: '',
-        notes: '', bill_url: ''
-      });
-      setBillFile(null);
-      setBillPreview(null);
+      resetServiceForm();
       setShowForm(false);
       fetchDetails();
     }
   };
 
+  const resetServiceForm = () => {
+    setServiceForm({
+      service_date: new Date().toISOString().split('T')[0],
+      present_km: '', next_service_km: '', daily_km: '',
+      notes: '', bill_url: '', tags: []
+    });
+    setBillFile(null);
+    setBillPreview(null);
+    setEditingServiceId(null);
+  };
+
+  const handleEditService = (s: Service) => {
+    setServiceForm({
+      service_date: s.service_date,
+      present_km: s.present_km?.toString() || '',
+      next_service_km: s.next_service_km?.toString() || '',
+      daily_km: s.daily_km?.toString() || '',
+      notes: s.notes || '',
+      bill_url: s.bill_url || '',
+      tags: s.tags || []
+    });
+    setEditingServiceId(s.id);
+    setBillPreview(s.bill_url || null);
+    setShowForm(true);
+  };
+
+  const handleDeleteService = async (serviceId: string) => {
+    const { data, error } = await supabase.from('services').delete().eq('id', serviceId).select();
+    if (error) {
+      alert(error.message);
+    } else if (data && data.length === 0) {
+      alert("Delete failed! Your database security policies (RLS) blocked the action. Please ensure you ran the provided SQL fix in Supabase.");
+    } else {
+      setDeletingId(null);
+      fetchDetails();
+    }
+  };
+
+  const handleDeleteVehicle = async () => {
+    const { data, error } = await supabase.from('vehicles').delete().eq('id', id).select();
+    if (error) {
+      alert(error.message);
+    } else if (data && data.length === 0) {
+      alert("Delete failed! Your database security policies (RLS) blocked the action. Please ensure you ran the provided SQL fix in Supabase.");
+    } else {
+      setDeletingId(null);
+      navigate('/');
+    }
+  };
+
+  const triggerDeleteVehicle = () => {
+    setDeletingId('vehicle');
+  };
+
+  const triggerDeleteService = (serviceId: string) => {
+    setDeletingId(serviceId);
+  };
+
+
+  const toggleTag = (tag: string) => {
+    setServiceForm(prev => ({
+      ...prev,
+      tags: prev.tags.includes(tag) 
+        ? prev.tags.filter(t => t !== tag)
+        : [...prev.tags, tag]
+    }));
+  };
+
   const sf = (key: string, val: string) => setServiceForm(prev => ({ ...prev, [key]: val }));
 
-  const getServiceBadge = (type: string) => {
-    const t = SERVICE_TYPES.find(s => s.value === type);
-    return t || { label: type, color: 'bg-gray-100 text-gray-800' };
+  const getServiceBadge = (type: string, tags: string[] = []) => {
+    if (type === 'oil' || tags.includes('Periodic Maintenance')) return { label: '🛢️ Periodic Maintenance', color: 'bg-blue-100 text-blue-800' };
+    return { label: '🔧 Service Record', color: 'bg-gray-100 text-gray-800' };
+  };
+
+  const getBrandName = () => {
+    if (vehicle?.brands?.name) return vehicle.brands.name;
+    if (vehicle?.custom_brand) return vehicle.custom_brand;
+    return 'Unknown';
   };
 
   const getModelName = () => {
@@ -170,9 +253,23 @@ export default function VehicleDetails() {
             {vehicle.car_number}
           </h1>
           <p className="text-sm font-medium text-[var(--color-foreground)] mt-0.5">
-            {vehicle.brands?.name} {getModelName()}
+            {getBrandName()} {getModelName()}
             {vehicle.car_year ? ` (${vehicle.car_year})` : ''}
           </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={() => generateServiceHistoryPDF(vehicle, services)}
+            className="btn-ghost !p-2 !rounded-lg text-[var(--color-primary)]" title="Download PDF">
+            <Download className="w-5 h-5" />
+          </button>
+          <button type="button" onClick={() => navigate(`/vehicle/${id}/edit`)} 
+            className="btn-ghost !p-2 !rounded-lg text-blue-600" title="Edit Vehicle">
+            <Edit2 className="w-5 h-5" />
+          </button>
+          <button type="button" onClick={triggerDeleteVehicle} 
+            className="btn-ghost !p-2 !rounded-lg text-red-600" title="Delete Vehicle">
+            <Trash2 className="w-5 h-5" />
+          </button>
         </div>
       </div>
 
@@ -191,7 +288,7 @@ export default function VehicleDetails() {
           </div>
           <div>
             <p className="text-xs text-[var(--color-muted-foreground)] font-medium uppercase tracking-wide">Brand & Model</p>
-            <p className="text-sm font-bold mt-0.5">{vehicle.brands?.name} {getModelName()}</p>
+            <p className="text-sm font-bold mt-0.5">{getBrandName()} {getModelName()}</p>
           </div>
           <div>
             <p className="text-xs text-[var(--color-muted-foreground)] font-medium uppercase tracking-wide">
@@ -217,23 +314,26 @@ export default function VehicleDetails() {
           <div className="bg-[var(--color-primary)] px-5 py-3 flex items-center justify-between">
             <div className="flex items-center gap-2 text-white">
               <Wrench className="w-4 h-4" />
-              <span className="font-bold text-sm">Record New Service</span>
+              <span className="font-bold text-sm">
+                {editingServiceId ? 'Edit Service Record' : 'Record New Service'}
+              </span>
             </div>
-            <button onClick={() => setShowForm(false)} className="text-white/70 hover:text-white text-xs font-medium">Cancel</button>
+            <button onClick={() => { setShowForm(false); resetServiceForm(); }} className="text-white/70 hover:text-white text-xs font-medium">Cancel</button>
           </div>
 
           <form onSubmit={handleAddService} className="p-5 space-y-4">
-            {/* Service Type Selector */}
+            {/* Multi-Tags Selection */}
             <div>
-              <label className="label">Service Type</label>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {SERVICE_TYPES.map(st => (
-                  <button key={st.value} type="button" onClick={() => sf('service_type', st.value)}
-                    className={`text-left px-3 py-2.5 rounded-xl border-2 text-sm font-medium transition-all
-                      ${serviceForm.service_type === st.value
-                        ? 'border-[var(--color-primary)] bg-blue-50 ring-2 ring-blue-100 shadow-sm'
-                        : 'border-[var(--color-border)] hover:border-gray-300'}`}>
-                    {st.label}
+              <label className="label">Service Category / Work Done</label>
+              <div className="flex flex-wrap gap-2">
+                {ALL_SERVICE_ITEMS.map(tag => (
+                  <button key={tag} type="button" onClick={() => toggleTag(tag)}
+                    className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-all flex items-center gap-1
+                      ${serviceForm.tags.includes(tag)
+                        ? 'bg-[var(--color-primary)] text-white border-[var(--color-primary)] text-white'
+                        : 'bg-white text-[var(--color-muted-foreground)] border-[var(--color-border)] hover:border-gray-400'}`}>
+                    {tag}
+                    {serviceForm.tags.includes(tag) && <Check className="w-3 h-3 text-white" />}
                   </button>
                 ))}
               </div>
@@ -247,7 +347,7 @@ export default function VehicleDetails() {
             </div>
 
             {/* Oil-Only KM Fields */}
-            {serviceForm.service_type === 'oil' && (
+            {(serviceForm.tags.includes('Periodic Maintenance')) && (
               <div className="oil-params-box space-y-3">
                 <div className="flex items-center gap-2 mb-1">
                   <Droplets className="w-4 h-4 text-blue-600" />
@@ -331,29 +431,50 @@ export default function VehicleDetails() {
         ) : (
           <div className="space-y-3">
             {services.map((service) => {
-              const badge = getServiceBadge(service.service_type);
+              const badge = getServiceBadge(service.service_type, service.tags || []);
               const isOverdue = service.reminder_date && new Date(service.reminder_date) <= new Date();
               return (
                 <div key={service.id} className="card overflow-hidden hover:shadow-md transition-shadow">
                   {/* Card Header */}
                   <div className="flex items-center justify-between px-4 py-3 bg-[var(--color-muted)]">
-                    <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold ${badge.color}`}>
-                      {badge.label}
-                    </span>
-                    <span className="text-xs font-semibold text-[var(--color-muted-foreground)] flex items-center gap-1">
-                      <Calendar className="w-3.5 h-3.5" />
-                      {format(new Date(service.service_date), 'dd MMM yyyy')}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold ${badge.color}`}>
+                        {badge.label}
+                      </span>
+                      <span className="text-xs font-semibold text-[var(--color-muted-foreground)] flex items-center gap-1">
+                        <Calendar className="w-3.5 h-3.5" />
+                        {format(new Date(service.service_date), 'dd MMM yyyy')}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button type="button" onClick={() => handleEditService(service)} className="p-1.5 text-blue-600 hover:bg-blue-100 rounded-lg transition-colors" title="Edit Service">
+                        <Edit2 className="w-4 h-4" />
+                      </button>
+                      <button type="button" onClick={() => triggerDeleteService(service.id)} className="p-1.5 text-red-600 hover:bg-red-100 rounded-lg transition-colors" title="Delete Service">
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
 
-                  <div className="p-4 space-y-3">
-                    {/* Notes */}
-                    {service.notes && (
-                      <div>
-                        <p className="text-xs font-medium text-[var(--color-muted-foreground)] uppercase tracking-wide mb-1">Notes</p>
-                        <p className="text-sm text-[var(--color-foreground)] leading-relaxed">{service.notes}</p>
-                      </div>
-                    )}
+                    <div className="p-4 space-y-3">
+                      {/* Tags */}
+                      {service.tags && service.tags.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {service.tags.map(t => (
+                            <span key={t} className="px-2 py-0.5 bg-gray-100 text-gray-700 rounded text-[10px] font-bold uppercase tracking-wider border border-gray-200">
+                              {t}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Notes */}
+                      {service.notes && (
+                        <div>
+                          <p className="text-xs font-medium text-[var(--color-muted-foreground)] uppercase tracking-wide mb-1">Notes</p>
+                          <p className="text-sm text-[var(--color-foreground)] leading-relaxed">{service.notes}</p>
+                        </div>
+                      )}
 
                     {/* Oil KM Details — always show for oil */}
                     {service.service_type === 'oil' && (
@@ -421,6 +542,31 @@ export default function VehicleDetails() {
           </div>
         )}
       </div>
+
+      {/* Delete Confirmation Modal */}
+      {deletingId && (
+        <div className="fixed inset-0 z-[100] bg-black/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-sm w-full p-6 text-center">
+            <div className="w-16 h-16 bg-red-100 text-red-600 rounded-full flex items-center justify-center mx-auto mb-4">
+              <Trash2 className="w-8 h-8" />
+            </div>
+            <h3 className="text-lg font-bold text-gray-900 mb-2">Are you sure?</h3>
+            <p className="text-sm text-gray-500 mb-6">
+              {deletingId === 'vehicle' 
+                ? "This will permanently delete this vehicle and all its service history. This cannot be undone."
+                : "This will permanently delete this service record."}
+            </p>
+            <div className="flex gap-3">
+              <button type="button" onClick={() => setDeletingId(null)} className="flex-1 btn-ghost border border-[var(--color-border)]">
+                Cancel
+              </button>
+              <button type="button" onClick={() => deletingId === 'vehicle' ? handleDeleteVehicle() : handleDeleteService(deletingId)} className="flex-1 bg-red-600 hover:bg-red-700 text-white font-semibold py-2.5 px-4 rounded-lg transition-colors">
+                Yes, Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Bill Lightbox Viewer */}
       {viewingBill && (

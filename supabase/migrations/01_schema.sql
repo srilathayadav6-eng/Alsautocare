@@ -1,6 +1,12 @@
 -- 01_schema.sql
 -- Create initial tables for Garage Management System
 
+-- Flush existing data
+DROP TABLE IF EXISTS public.services CASCADE;
+DROP TABLE IF EXISTS public.vehicles CASCADE;
+DROP TABLE IF EXISTS public.models CASCADE;
+DROP TABLE IF EXISTS public.brands CASCADE;
+
 -- 1. Brands Table
 CREATE TABLE IF NOT EXISTS public.brands (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

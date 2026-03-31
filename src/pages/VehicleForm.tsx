@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import type { Brand, Model } from '../types/database';
 import { ArrowLeft, Car, Save, User, Phone, Hash, CalendarDays } from 'lucide-react';
@@ -10,9 +10,13 @@ export default function VehicleForm() {
   const [models, setModels] = useState<Model[]>([]);
   const [loading, setLoading] = useState(false);
   const [useCustomModel, setUseCustomModel] = useState(false);
+  const [useCustomBrand, setUseCustomBrand] = useState(false);
+  const { id } = useParams();
+  const isEdit = !!id;
   
   const [formData, setFormData] = useState({
     brand_id: '',
+    custom_brand: '',
     model_id: '',
     custom_model: '',
     customer_name: '',
@@ -24,7 +28,26 @@ export default function VehicleForm() {
   useEffect(() => {
     supabase.from('brands').select('*').order('name').then(({ data }) => setBrands(data || []));
     supabase.from('models').select('*').order('name').then(({ data }) => setModels(data || []));
-  }, []);
+    
+    if (id) {
+      supabase.from('vehicles').select('*').eq('id', id).single().then(({ data }) => {
+        if (data) {
+          setFormData({
+            brand_id: data.brand_id || '',
+            custom_brand: data.custom_brand || '',
+            model_id: data.model_id || '',
+            custom_model: data.custom_model || '',
+            customer_name: data.customer_name,
+            phone: data.phone,
+            car_number: data.car_number,
+            car_year: data.car_year?.toString() || ''
+          });
+          if (!data.brand_id && data.custom_brand) setUseCustomBrand(true);
+          if (!data.model_id && data.custom_model) setUseCustomModel(true);
+        }
+      });
+    }
+  }, [id]);
 
   const filteredModels = models.filter(m => m.brand_id === formData.brand_id);
 
@@ -32,33 +55,75 @@ export default function VehicleForm() {
     e.preventDefault();
     setLoading(true);
     
+    let finalBrandId = formData.brand_id || null;
+    let finalModelId = formData.model_id || null;
+    let finalCustomBrand = formData.custom_brand.trim() || null;
+    let finalCustomModel = formData.custom_model.trim() || null;
+
+    // Auto-save Manual Brand
+    if (useCustomBrand && finalCustomBrand) {
+      // Check if already exists
+      const existingBrand = brands.find(b => b.name.toLowerCase() === finalCustomBrand!.toLowerCase());
+      if (existingBrand) {
+        finalBrandId = existingBrand.id;
+        finalCustomBrand = null;
+      } else {
+        const { data: newBrand, error: brandError } = await supabase
+          .from('brands')
+          .insert([{ name: finalCustomBrand, type: 'mass' }])
+          .select()
+          .single();
+        if (!brandError && newBrand) {
+          finalBrandId = newBrand.id;
+          finalCustomBrand = null;
+        }
+      }
+    }
+
+    // Auto-save Manual Model
+    if ((useCustomBrand || useCustomModel) && finalCustomModel && finalBrandId) {
+      const existingModel = models.find(m => m.name.toLowerCase() === finalCustomModel!.toLowerCase() && m.brand_id === finalBrandId);
+      if (existingModel) {
+        finalModelId = existingModel.id;
+        finalCustomModel = null;
+      } else {
+        const { data: newModel, error: modelError } = await supabase
+          .from('models')
+          .insert([{ name: finalCustomModel, brand_id: finalBrandId }])
+          .select()
+          .single();
+        if (!modelError && newModel) {
+          finalModelId = newModel.id;
+          finalCustomModel = null;
+        }
+      }
+    }
+
     const toSubmit: any = {
-      brand_id: formData.brand_id,
       customer_name: formData.customer_name,
       phone: formData.phone,
       car_number: formData.car_number.toUpperCase().trim(),
       car_year: formData.car_year ? Number(formData.car_year) : null,
+      brand_id: finalBrandId,
+      model_id: finalModelId,
+      custom_brand: finalCustomBrand,
+      custom_model: finalCustomModel
     };
 
-    if (useCustomModel || !formData.model_id) {
-      toSubmit.model_id = null;
-      toSubmit.custom_model = formData.custom_model.trim() || null;
+    let result;
+    if (isEdit) {
+      result = await supabase.from('vehicles').update(toSubmit).eq('id', id);
     } else {
-      toSubmit.model_id = formData.model_id;
-      toSubmit.custom_model = null;
+      result = await supabase.from('vehicles').insert([toSubmit]).select();
     }
-
-    const { data, error } = await supabase
-      .from('vehicles')
-      .insert([toSubmit])
-      .select();
 
     setLoading(false);
 
-    if (error) {
-      alert(`Error saving: ${error.message}`);
-    } else if (data && data.length > 0) {
-      navigate(`/vehicle/${data[0].id}`);
+    if (result.error) {
+      alert(`Error saving: ${result.error.message}`);
+    } else {
+      const vehicleId = isEdit ? id : result.data?.[0]?.id;
+      if (vehicleId) navigate(`/vehicle/${vehicleId}`);
     }
   };
 
@@ -72,8 +137,10 @@ export default function VehicleForm() {
           <ArrowLeft className="w-5 h-5" />
         </button>
         <div>
-          <h1 className="text-xl font-extrabold">Add New Vehicle</h1>
-          <p className="text-xs text-[var(--color-muted-foreground)]">Register a customer's car</p>
+          <h1 className="text-xl font-extrabold">{isEdit ? 'Edit Vehicle' : 'Add New Vehicle'}</h1>
+          <p className="text-xs text-[var(--color-muted-foreground)]">
+            {isEdit ? 'Update vehicle details' : 'Register a customer\'s car'}
+          </p>
         </div>
       </div>
 
@@ -135,26 +202,46 @@ export default function VehicleForm() {
               </div>
 
               <div>
-                <label className="label">Brand</label>
-                <select required value={formData.brand_id}
-                  onChange={(e) => { set('brand_id', e.target.value); set('model_id', ''); setUseCustomModel(false); }}
-                  className="select-field">
-                  <option value="">Select Brand</option>
-                  {brands.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
-                </select>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="label !mb-0">Brand</label>
+                  <button type="button"
+                    onClick={() => { 
+                      setUseCustomBrand(!useCustomBrand); 
+                      set('brand_id', ''); 
+                      set('custom_brand', '');
+                      setUseCustomModel(!useCustomBrand ? true : false);
+                    }}
+                    className="text-xs font-semibold text-[var(--color-primary)] hover:underline">
+                    {useCustomBrand ? '← Back to list' : 'Not in list? Type manually'}
+                  </button>
+                </div>
+                {useCustomBrand ? (
+                  <input required type="text" placeholder="Type brand name manually"
+                    value={formData.custom_brand} onChange={(e) => set('custom_brand', e.target.value)}
+                    className="input-field" />
+                ) : (
+                  <select required value={formData.brand_id}
+                    onChange={(e) => { set('brand_id', e.target.value); set('model_id', ''); setUseCustomModel(false); }}
+                    className="select-field">
+                    <option value="">Select Brand</option>
+                    {brands.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+                  </select>
+                )}
               </div>
 
               {/* Model — dropdown or custom */}
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="label !mb-0">Model</label>
-                  <button type="button"
-                    onClick={() => { setUseCustomModel(!useCustomModel); set('model_id', ''); set('custom_model', ''); }}
-                    className="text-xs font-semibold text-[var(--color-primary)] hover:underline">
-                    {useCustomModel ? '← Back to list' : 'Not in list? Type manually'}
-                  </button>
+                  {!useCustomBrand && (
+                    <button type="button"
+                      onClick={() => { setUseCustomModel(!useCustomModel); set('model_id', ''); set('custom_model', ''); }}
+                      className="text-xs font-semibold text-[var(--color-primary)] hover:underline">
+                      {useCustomModel ? '← Back to list' : 'Not in list? Type manually'}
+                    </button>
+                  )}
                 </div>
-                {useCustomModel ? (
+                {useCustomBrand || useCustomModel ? (
                   <input required type="text" placeholder="Type model name manually"
                     value={formData.custom_model} onChange={(e) => set('custom_model', e.target.value)}
                     className="input-field" />
@@ -173,7 +260,7 @@ export default function VehicleForm() {
 
           <button type="submit" disabled={loading} className="btn-primary w-full !py-3.5 text-base">
             <Save className="w-5 h-5" />
-            {loading ? 'Saving Vehicle...' : 'Save Vehicle'}
+            {loading ? 'Saving...' : (isEdit ? 'Update Vehicle' : 'Save Vehicle')}
           </button>
         </form>
       </div>

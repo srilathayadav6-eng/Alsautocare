@@ -2,8 +2,9 @@ import { useEffect, useState, useMemo } from 'react';
 import { supabase } from '../lib/supabase';
 import type { Brand, Model, Vehicle } from '../types/database';
 import { Link } from 'react-router-dom';
-import { Search, AlertCircle, Clock, CheckCircle2, Plus, Phone, ChevronRight } from 'lucide-react';
+import { Search, AlertCircle, Clock, CheckCircle2, Plus, Phone, ChevronRight, Download } from 'lucide-react';
 import { isBefore, addDays, startOfDay } from 'date-fns';
+import { exportAllDataToCSV } from '../lib/csv';
 
 type VehicleWithStatus = Vehicle & {
   status: 'overdue' | 'upcoming' | 'normal' | 'unknown';
@@ -129,9 +130,14 @@ export default function Dashboard() {
             {vehicles.length} vehicle{vehicles.length !== 1 ? 's' : ''} registered
           </p>
         </div>
-        <Link to="/vehicle/new" className="btn-primary hidden md:inline-flex">
-          <Plus className="w-4 h-4" /> Add Vehicle
-        </Link>
+        <div className="flex gap-2">
+          <button type="button" onClick={exportAllDataToCSV} className="btn-ghost hidden md:inline-flex border border-[var(--color-border)]">
+            <Download className="w-4 h-4" /> Export CSV
+          </button>
+          <Link to="/vehicle/new" className="btn-primary hidden md:inline-flex">
+            <Plus className="w-4 h-4" /> Add Vehicle
+          </Link>
+        </div>
       </div>
 
       {/* Summary Cards */}
@@ -214,7 +220,7 @@ export default function Dashboard() {
                       </p>
                       <div className="flex items-center gap-3 mt-1">
                         <span className="text-xs text-[var(--color-muted-foreground)]">
-                          {vehicle.brands?.name} {vehicle.models?.name || vehicle.custom_model || ''}
+                          {vehicle.brands?.name || vehicle.custom_brand || ''} {vehicle.models?.name || vehicle.custom_model || ''}
                           {vehicle.car_year ? ` (${vehicle.car_year})` : ''}
                         </span>
                         {vehicle.phone && (

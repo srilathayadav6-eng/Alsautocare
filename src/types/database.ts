@@ -14,12 +14,13 @@ export type Model = {
 
 export type Vehicle = {
   id: string;
-  brand_id: string;
+  brand_id: string | null;
   model_id: string | null;
   customer_name: string;
   phone: string;
   car_number: string;
   car_year?: number;
+  custom_brand?: string;
   custom_model?: string;
   created_at: string;
   brands?: { name: string };
@@ -38,5 +39,6 @@ export type Service = {
   reminder_date?: string;
   notes?: string;
   bill_url?: string;
+  tags?: string[];
   created_at: string;
 };

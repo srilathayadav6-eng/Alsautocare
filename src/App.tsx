@@ -39,6 +39,7 @@ function App() {
           <Route index element={<Dashboard />} />
           <Route path="vehicle/new" element={<VehicleForm />} />
           <Route path="vehicle/:id" element={<VehicleDetails />} />
+          <Route path="vehicle/:id/edit" element={<VehicleForm />} />
         </Route>
       </Routes>
     </BrowserRouter>
