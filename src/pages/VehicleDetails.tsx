@@ -29,7 +29,6 @@ export default function VehicleDetails() {
   const [uploadingBill, setUploadingBill] = useState(false);
   const [editingServiceId, setEditingServiceId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [serviceAction, setServiceAction] = useState<string | null>(null);
   const [serviceForm, setServiceForm] = useState({
     service_date: new Date().toISOString().split('T')[0],
     present_km: '',
